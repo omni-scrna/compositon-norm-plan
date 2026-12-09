@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use this benchmark, please cite it as below."
+type: software
+title: "compositon_norm"
+authors:
+  - family-names: "Gunz"
+    given-names: "Samuel"
+    email: "samuel.gunz@uzh.ch"
+version: "0.1.0"
+date-released: "2026-12-09"
+url: "https://github.com/CHANGE_ME/compositon_norm"
+abstract: "Evaluate composition bias of clusters in scRNA-seq"
+license: MIT
+keywords:
+  - benchmark
+  - bioinformatics
+  - omnibenchmark
