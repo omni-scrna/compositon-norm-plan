@@ -1,0 +1,6 @@
+{
+  "stage": "CLUST_X",
+  "version": "0.1.0",
+  "benchmark": "omni-scrna/compositon-norm-plan",
+  "args": []
+}

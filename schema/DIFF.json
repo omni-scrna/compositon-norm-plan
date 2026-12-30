@@ -1,0 +1,10 @@
+{
+  "stage": "DIFF",
+  "version": "0.1.0",
+  "benchmark": "omni-scrna/compositon-norm-plan",
+  "args": [
+    { "flag": "--normalized_h5", "type": "path", "help": "Log-normalized expression (TENx .h5, genes x cells) from NORM" },
+    { "flag": "--clusters_tsv", "type": "path", "help": "Clusters TSV (cell_id, cluster) from CLUST" },
+    { "flag": "--rawdata_clusters_truth", "type": "path", "help": "TSV of ground-truth labels (cell_id, truths) from DATA" }
+  ]
+}

@@ -1,79 +1,284 @@
 name: compositon_norm
 id: compositon_norm
-description: Evaluate composition bias of clusters in scRNA-seq
+description: >
+  Composition bias in scRNA-seq normalization: do library-size and
+  composition-adjusted (scran deconvolution) size factors give the same
+  clusters (Q2) and the same markers (Q3)?
 benchmarker: "Samuel Gunz <samuel.gunz@uzh.ch>"
 
-# Benchmark configuration
-version: "0.1.0"
+version: "0.2.0"
 api_version: "0.8.0"
 
-# The default software environment for this benchmark.
-# One of: apptainer, conda, envmodules.
 software_backend: "conda"
 
-# Available software environments
-
+# Environments copied from omni-scrna/split-stages-plan (envs/), so the reused
+# modules run exactly as they do there.
 software_environments:
-    conda_env:
-        name: nicely packaged environment
-        description: A more verbose description, for humans reading this
-        conda: envs/conda.yaml
-
-# Stages and modules for your benchmark
+  r_conda:
+    name: R conda env (data loading)
+    conda: envs/r.yml
+  scrapper:
+    name: scrapper multi-module
+    conda: envs/scrapper.yml
+  scanpy:
+    name: scanpy multi-module
+    conda: envs/scanpy.yml
+  metrics_r:
+    name: metrics, R entrypoints (poem)
+    conda: envs/metrics-r.yml
+  scran:
+    name: scran + scrapper (Erick's nr_scran module, from nr-various envs/scran.yml)
+    conda: envs/scran.yml
 
 stages:
-  - id: datasets
+  # DATA: the four datasets used for Q1 (sc-mix, pancreas, cb, be1).
+  # The `provides`/`requires` gating of split-stages-plan is dropped on purpose:
+  # every dataset must run through FEAT .. CLUST here.
+  - id: DATA
     outputs:
-        - id: data_matrix
-          path: "{module.id}.data.gz"
-        - id: data_true_labels
-          path: "{module.id}.labels.gz"
+      - id: rawdata_h5ad
+        path: "{module.id}.h5ad"
+      - id: rawdata_clusters_truth
+        path: "{module.id}.clusters_truth.tsv"
+      - id: rawdata_clusters_truth_num
+        path: "{module.id}.clusters_truth_num.txt"
+      - id: properties_info
+        path: "{module.id}_properties.yaml"
     modules:
-      - id: dataset_loader
-        name: "loads the benchmark datasets"
-        software_environment: "conda_env"
+      - id: d_integration
+        name: "R-based dataset downloads (be1, pancreas)"
+        software_environment: r_conda
         repository:
-          url: https://github.com/CHANGEME/data_loader
-          commit: 366c5a2
+          url: https://github.com/omni-scrna/1-data
+          commit: e20e78f
         parameters:
-            # A single parameter dict
-            - param1: "value"
-              param2: "other_value"
+          - dataset_name: "be1"
+            batch_var: Sample
+            labels_var: clusters.truth
+            sample_var: Sample
+          - dataset_name: "pancreas"
+            batch_var: study
+            labels_var: clusters.truth
+            sample_var: study
+      - id: d_pca
+        name: "R-based dataset downloads (sc-mix)"
+        software_environment: r_conda
+        repository:
+          url: https://github.com/omni-scrna/1-data
+          commit: e20e78f
+        parameters:
+          - dataset_name: "sc-mix"
+            batch_var: null
+            labels_var: cell_line
+            sample_var: null
+      - id: d_annotation
+        name: "R-based dataset downloads (cb)"
+        software_environment: r_conda
+        repository:
+          url: https://github.com/omni-scrna/1-data
+          commit: e20e78f
+        parameters:
+          - dataset_name: "cb"
+            batch_var: species
+            labels_var: celltype
+            sample_var: species
 
-            # A combinatorial grid expansion
-            - param1: "value"
-              param2: ["1", "2", "3"]
-
-  - id: methods
+  - id: FILT
     inputs:
-        - data_matrix
-        - data_true_labels
+      - rawdata_h5ad
+      - properties_info
     outputs:
-      - id: clustering_predicted
-        path: "{module.id}_predicted.labels.gz"
+      - id: filtered_cellids
+        path: "{module.id}_cellids.txt.gz"
+      - id: filtered_featureids
+        path: "{module.id}_featureids.txt.gz"
+      - id: size_factor_tsv
+        path: "{module.id}_size_factors.tsv"
     modules:
-      - id: cool_method_1
-        name: "the only method you will ever need"
-        software_environment: "conda_env"
+      - id: fi_scrapper
+        name: "scrapper-based filtering"
+        software_environment: "scrapper"
         repository:
-          url: https://github.com/CHANGEME/my_method
-          commit: deadbeef
+          url: https://github.com/omni-scrna/scrapper
+          commit: 23e4b71
+          entrypoint: filter
         parameters:
-          - param1: "value"
+          - backend: memory
+            min_cells: 5
 
-  - id: metrics
+  # NORM: the two arms being compared. Everything downstream is identical,
+  # so any difference in CLUST / DIFF comes from the size factors.
+  - id: NORM
     inputs:
-        - clustering_predicted
-        - data_true_labels
+      - rawdata_h5ad
+      - filtered_cellids
+      - filtered_featureids
     outputs:
-      - id: metrics_scores
-        path: "{module.id}.scores.gz"
+      - id: normalized_h5
+        path: "{module.id}_normalized.h5"
+        validators:
+          - script: validators/NORM/normalized_h5/validate.py
     modules:
-      - id: strict_metric_1
-        name: "a very well defined metric"
-        software_environment: "conda_env"
+      - id: nr_scrapper
+        name: "library-size factors (scrapper, baseline)"
+        software_environment: "scrapper"
         repository:
-          url: https://github.com/CHANGEME/the_right_metric
-          commit: c0ffee
+          url: https://github.com/omni-scrna/scrapper
+          commit: 23e4b71
+          entrypoint: normalize
         parameters:
-          - foo: "bar"
+          - backend: memory
+      - id: nr_scran
+        name: "scran deconvolution factors (composition-adjusted)"
+        software_environment: "scran"
+        repository:
+          url: https://github.com/cmalyk/nr-various
+          commit: e4994ce
+          entrypoint: normalize-scran-r
+        parameters:
+          - backend: memory
+
+  - id: FEAT
+    inputs:
+      - rawdata_h5ad
+      - normalized_h5
+      - filtered_cellids
+      - filtered_featureids
+      - properties_info
+    outputs:
+      - id: normalized_selected_h5
+        path: "{module.id}_normalized_selected.h5"
+    modules:
+      - id: fe_scrapper
+        name: "scrapper-based gene selection"
+        software_environment: "scrapper"
+        repository:
+          url: https://github.com/omni-scrna/scrapper
+          commit: 23e4b71
+          entrypoint: select
+        parameters:
+          - backend: memory
+            number_selected: 2000
+
+  - id: PCA
+    resources:
+      cores: 4
+    inputs:
+      - normalized_selected_h5
+    outputs:
+      - id: embedding_tsv
+        path: "{module.id}_embedding.tsv"
+      - id: loadings_tsv
+        path: "{module.id}_loadings.tsv"
+    modules:
+      - id: pc_scrapper
+        name: "scrapper-based PCA"
+        software_environment: "scrapper"
+        repository:
+          url: https://github.com/omni-scrna/scrapper
+          commit: 23e4b71
+          entrypoint: pca
+        parameters:
+          - solver: [irlba]
+            dense: false
+            n_components: 50
+            random_seed: 42
+
+  - id: NNG
+    inputs:
+      - embedding_tsv
+    outputs:
+      - id: neighbors_h5
+        path: "{module.id}_neighbors.h5"
+    modules:
+      - id: nn_scanpy
+        name: "scanpy KNN graph"
+        software_environment: "scanpy"
+        repository:
+          url: https://github.com/omni-scrna/scanpy
+          commit: 9f2b818
+          entrypoint: knn
+        parameters:
+          - n_neighbors: 15
+            random_seed: 42
+            flavor: "umap"
+
+  # CLUST: Leiden at two resolutions and five seeds. Pairs of clusterings that
+  # differ only in the seed give the baseline for Q2: how much do clusterings
+  # differ by chance alone?
+  - id: CLUST
+    inputs:
+      - neighbors_h5
+    outputs:
+      - id: clusters_tsv
+        path: "{module.id}_clusters.tsv"
+    modules:
+      - id: cl_scrapper
+        name: "scrapper Leiden clustering"
+        software_environment: "scrapper"
+        repository:
+          url: https://github.com/omni-scrna/scrapper
+          commit: 23e4b71
+          entrypoint: cluster
+        parameters:
+          - flavor: ["leiden_modularity"]
+            resolution: [0.5, 1.0]
+            random_seed: [42, 43, 44, 45, 46]
+
+  # CLUST_M: each clustering against the truth labels (ARI, AMI, ...).
+  - id: CLUST_M
+    inputs:
+      - clusters_tsv
+      - rawdata_clusters_truth
+    outputs:
+      - id: cluster_metrics
+        path: "{module.id}_cluster_metrics.json"
+    modules:
+      - id: cl_metrics_r
+        name: "Partition metrics in R"
+        software_environment: "metrics_r"
+        repository:
+          url: https://github.com/omni-scrna/metrics
+          commit: 4756ab8
+          entrypoint: cluster-r
+
+  # CLUST_X (Q2): one gather per dataset. Every pair of clusterings that differ
+  # only in NORM and/or the CLUST seed is compared with the ARI.
+  - id: CLUST_X
+    gather:
+      group_by: DATA
+      from: [clusters_tsv]
+    outputs:
+      - id: cluster_pairs_tsv
+        path: "{module.id}_cluster_pairs.tsv"
+    modules:
+      - id: cx_pairs_r
+        name: "ARI between clusterings across normalizations"
+        software_environment: "metrics_r"
+        repository:
+          url: https://github.com/cmalyk/composition-tools
+          commit: d83d3bb
+          entrypoint: clust-pairs
+
+  # DIFF (Q3 input): markers per group with scrapper::scoreMarkers, on the
+  # NORM node's log-normalized matrix. `groups: truth` compares the same cells
+  # across normalizations (isolates the size-factor effect on fold changes);
+  # `groups: clusters` gives the markers a real analysis would report.
+  - id: DIFF
+    inputs:
+      - normalized_h5
+      - clusters_tsv
+      - rawdata_clusters_truth
+    outputs:
+      - id: markers_tsv
+        path: "{module.id}_markers.tsv.gz"
+    modules:
+      - id: df_scrapper
+        name: "scrapper scoreMarkers"
+        software_environment: "scrapper"
+        repository:
+          url: https://github.com/cmalyk/composition-tools
+          commit: d83d3bb
+          entrypoint: diff
+        parameters:
+          - groups: ["truth", "clusters"]

@@ -1,0 +1,13 @@
+# Test slice: only sc-mix (3,779 cells), everything downstream.
+# Usage: ob run benchmark.yaml --filter filters/sc-mix-only.yaml -c 2
+picks:
+  DATA: {d_pca: all}
+  FILT: {'*': all}
+  NORM: {'*': all}
+  FEAT: {'*': all}
+  PCA: {'*': all}
+  NNG: {'*': all}
+  CLUST: {'*': all}
+  CLUST_M: {'*': all}
+  CLUST_X: {'*': all}
+  DIFF: {'*': all}
